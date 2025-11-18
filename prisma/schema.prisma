@@ -21,16 +21,26 @@ model Listing {
   priceCurrencyCode    String
   isInternalCurrency   Boolean               @default(false)
   status               ListingStatus         @default(active)
+  viewCount            Int                   @default(0)
+  publishedAt          DateTime?
+  metadata             Json?                 // Flexible extensibility field
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
 
   // Relations
   categories           ListingCategoryLink[]
+  tags                 ListingTagLink[]
+  images               ListingImage[]
   orders               Order[]
+  wishlists            Wishlist[]
+  conversations        Conversation[]
+  views                ListingView[]
+  sellerProfile        SellerProfile?        @relation(fields: [sellerMemberId], references: [memberId])
 
   @@index([communityId])
   @@index([sellerMemberId])
   @@index([status])
+  @@index([publishedAt])
 }
 
 enum ListingStatus {
@@ -72,23 +82,26 @@ model ListingCategoryLink {
 
 // Order represents a purchase order from a buyer to a seller
 model Order {
-  id             String       @id @default(cuid())
+  id             String        @id @default(cuid())
   listingId      String
   buyerMemberId  String
-  quantity       Int          @default(1)
-  totalAmount    Decimal      @db.Decimal(10, 2)
+  quantity       Int           @default(1)
+  totalAmount    Decimal       @db.Decimal(10, 2)
   currencyCode   String
-  status         OrderStatus  @default(pending)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  status         OrderStatus   @default(pending)
+  metadata       Json?         // Flexible extensibility field
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
   // Relations
-  listing        Listing      @relation(fields: [listingId], references: [id])
+  listing        Listing       @relation(fields: [listingId], references: [id])
   review         OrderReview?
+  transactions   Transaction[]
 
   @@index([listingId])
   @@index([buyerMemberId])
   @@index([status])
+  @@index([createdAt])
 }
 
 enum OrderStatus {
@@ -105,9 +118,190 @@ model OrderReview {
   rating          Int      // 1-5
   commentMarkdown String   @db.Text
   createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   // Relations
   order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId])
+  @@index([rating])
+}
+
+// SellerProfile represents extended seller information
+model SellerProfile {
+  memberId          String    @id
+  displayName       String?
+  bio               String?   @db.Text
+  avatarUrl         String?
+  isVerified        Boolean   @default(false)
+  totalSales        Int       @default(0)
+  totalRevenue      Decimal   @default(0) @db.Decimal(12, 2)
+  averageRating     Decimal?  @db.Decimal(3, 2)
+  responseTimeHours Int?
+  fulfillmentRate   Decimal?  @db.Decimal(5, 2) // Percentage
+  metadata          Json?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Relations
+  listings          Listing[]
+  conversations     Conversation[] @relation("SellerConversations")
+
+  @@index([isVerified])
+  @@index([averageRating])
+}
+
+// Wishlist represents saved/favorited listings by users
+model Wishlist {
+  id          String   @id @default(cuid())
+  memberId    String
+  listingId   String
+  createdAt   DateTime @default(now())
+
+  // Relations
+  listing     Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([memberId, listingId])
+  @@index([memberId])
+  @@index([listingId])
+}
+
+// Conversation represents a messaging thread between buyer and seller
+model Conversation {
+  id              String              @id @default(cuid())
+  listingId       String
+  buyerMemberId   String
+  sellerMemberId  String
+  status          ConversationStatus  @default(open)
+  lastMessageAt   DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  // Relations
+  listing         Listing             @relation(fields: [listingId], references: [id])
+  sellerProfile   SellerProfile       @relation("SellerConversations", fields: [sellerMemberId], references: [memberId])
+  messages        Message[]
+
+  @@unique([listingId, buyerMemberId])
+  @@index([buyerMemberId])
+  @@index([sellerMemberId])
+  @@index([status])
+}
+
+enum ConversationStatus {
+  open
+  closed
+  archived
+}
+
+// Message represents a single message in a conversation
+model Message {
+  id              String       @id @default(cuid())
+  conversationId  String
+  senderMemberId  String
+  content         String       @db.Text
+  isRead          Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+
+  // Relations
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([senderMemberId])
+  @@index([isRead])
+}
+
+// ListingImage represents images associated with a listing
+model ListingImage {
+  id         String   @id @default(cuid())
+  listingId  String
+  url        String
+  altText    String?
+  order      Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  // Relations
+  listing    Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+  @@index([order])
+}
+
+// Transaction represents detailed payment/currency transaction records
+model Transaction {
+  id                String            @id @default(cuid())
+  orderId           String
+  fromMemberId      String
+  toMemberId        String
+  amount            Decimal           @db.Decimal(10, 2)
+  currencyCode      String
+  isInternalCurrency Boolean          @default(false)
+  status            TransactionStatus @default(pending)
+  externalTxId      String?          // ID from external payment processor
+  metadata          Json?
+  createdAt         DateTime          @default(now())
+  completedAt       DateTime?
+
+  // Relations
+  order             Order             @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@index([fromMemberId])
+  @@index([toMemberId])
+  @@index([status])
+}
+
+enum TransactionStatus {
+  pending
+  completed
+  failed
+  refunded
+}
+
+// ListingView tracks views of listings for analytics
+model ListingView {
+  id         String   @id @default(cuid())
+  listingId  String
+  memberId   String?  // null if anonymous
+  viewedAt   DateTime @default(now())
+  metadata   Json?    // e.g., referrer, user agent
+
+  // Relations
+  listing    Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+  @@index([memberId])
+  @@index([viewedAt])
+}
+
+// Tag represents flexible tags for listings
+model Tag {
+  id          String           @id @default(cuid())
+  communityId String
+  name        String
+  slug        String
+  color       String?
+  createdAt   DateTime         @default(now())
+
+  // Relations
+  listings    ListingTagLink[]
+
+  @@unique([communityId, slug])
+  @@index([communityId])
+}
+
+// ListingTagLink is a join table for listing tags
+model ListingTagLink {
+  id         String   @id @default(cuid())
+  listingId  String
+  tagId      String
+  createdAt  DateTime @default(now())
+
+  // Relations
+  listing    Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  tag        Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([listingId, tagId])
+  @@index([listingId])
+  @@index([tagId])
 }
